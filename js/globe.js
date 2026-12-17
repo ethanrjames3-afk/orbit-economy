@@ -210,10 +210,35 @@
     earthGroup.rotation.y = satellite.gstime(date);
     sunLight.position.copy(sunDirScene(date)).multiplyScalar(20);
     frameMs = frameMs * 0.95 + (performance.now() - t0) * 0.05;
+    stepZoom();
     controls.update();
     renderer.render(scene, camera);
     if (opts.onTick) opts.onTick(simMs);
     requestAnimationFrame(frame);
+  }
+
+  // On-screen zoom: ease the camera's distance to the orbit target towards zoomGoal.
+  const HOME = [2.8, 1.9, 5.2];
+  let zoomGoal = null;
+  function distance() { return camera.position.distanceTo(controls.target); }
+  function zoomBy(factor) {
+    const from = zoomGoal != null ? zoomGoal : distance();
+    zoomGoal = Math.min(controls.maxDistance, Math.max(controls.minDistance, from * factor));
+  }
+  function stepZoom() {
+    if (zoomGoal == null) return;
+    const off = camera.position.clone().sub(controls.target);
+    const d = off.length();
+    let nd = d + (zoomGoal - d) * 0.25;
+    if (Math.abs(zoomGoal - nd) < zoomGoal * 0.002) { nd = zoomGoal; zoomGoal = null; }
+    off.setLength(nd);
+    camera.position.copy(controls.target).add(off);
+  }
+  function resetView() {
+    zoomGoal = null;
+    controls.target.set(0, 0, 0);
+    camera.position.set(HOME[0], HOME[1], HOME[2]);
+    controls.update();
   }
 
   function init(container, options) {
@@ -239,6 +264,7 @@
     writeMatrices();
     resize();
     window.addEventListener('resize', resize);
+    renderer.domElement.addEventListener('wheel', () => { zoomGoal = null; }, { passive: true });
     let downAt = null;
     renderer.domElement.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; });
     renderer.domElement.addEventListener('pointerup', e => {
@@ -297,5 +323,7 @@
     stats: () => ({ frameMs, n: N }),
     find(pred) { const out = []; for (let i = 0; i < N; i++) if (pred(meta[i])) out.push(i); return out; },
     info, showTrail,
+    zoomBy, resetView,
+    distance: () => distance(),
   };
 })(window);

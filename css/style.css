@@ -37,6 +37,7 @@ main { flex: 1; min-height: 0; position: relative; }
 #leftPanel { position: absolute; left: 12px; top: 12px; bottom: 64px; width: 300px; padding: 12px; overflow: auto; }
 #timeBar { position: absolute; left: 12px; bottom: 12px; padding: 6px 10px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 #timeBar .sep { width: 1px; height: 18px; background: var(--ln); }
+#timeBar .zoombtn { min-width: 30px; font-size: 16px; font-weight: 600; line-height: 1; touch-action: none; user-select: none; }
 button { background: var(--pn2); color: var(--ink); border: 1px solid var(--ln); border-radius: 6px; padding: 4px 9px; font: inherit; font-size: 12px; cursor: pointer; }
 button:hover { border-color: var(--ac); }
 button.on { border-color: var(--ac); background: #10324a; }

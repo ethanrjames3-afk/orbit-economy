@@ -78,6 +78,25 @@
     }));
     $('#btnNow').addEventListener('click', () => Globe.setTime(Date.now()));
     $('#btnSnap').addEventListener('click', () => Globe.setTime(Date.parse(SNAPSHOT_META.fetchedUtc)));
+    // Zoom buttons: one step per press, repeating while held (for trackpad users).
+    [['#btnZoomIn', 0.8], ['#btnZoomOut', 1.25]].forEach(([sel, f]) => {
+      const b = $(sel); let hold = null, rep = null;
+      const stop = () => { clearTimeout(hold); clearInterval(rep); hold = rep = null; };
+      b.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
+        Globe.zoomBy(f);
+        hold = setTimeout(() => { rep = setInterval(() => Globe.zoomBy(f), 110); }, 350);
+      });
+      ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => b.addEventListener(ev, stop));
+      b.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); Globe.zoomBy(f); } });
+    });
+    $('#btnHome').addEventListener('click', () => Globe.resetView());
+    document.addEventListener('keydown', e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if ($('#tab-globe').hidden || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+      if (e.key === '+' || e.key === '=') Globe.zoomBy(0.8);
+      else if (e.key === '-' || e.key === '_') Globe.zoomBy(1.25);
+    });
   }
 
   function renderSnapInfo() {
