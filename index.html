@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Orbit Economy: a sourced model of the commercial space economy</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Orbit Economy <span class="muted">MVP</span></div>
+  <nav class="tabs" role="tablist">
+    <a href="#globe" data-tab="globe">Globe &amp; operators</a>
+    <a href="#stations" data-tab="stations">Commercial stations</a>
+    <a href="#economy" data-tab="economy">Space economy</a>
+    <a href="#sources" data-tab="sources">Sources &amp; method</a>
+  </nav>
+  <div id="checkBadge" class="check" title="Data and model self-checks"></div>
+</header>
+
+<main>
+  <section id="tab-globe" class="tab">
+    <div id="globeWrap">
+      <div id="globe"></div>
+      <aside id="leftPanel" class="panel">
+        <div id="snapInfo"></div>
+        <h3>Operators with models</h3>
+        <div id="opButtons" class="opbuttons"></div>
+        <h3>Segments <span class="muted small">(click to isolate, box to hide)</span></h3>
+        <ul id="legend" class="legend"></ul>
+        <div id="regimes" class="small muted"></div>
+      </aside>
+      <div id="timeBar" class="panel">
+        <span id="simClock" class="mono"></span>
+        <span class="sep"></span>
+        <label class="small muted">Speed</label>
+        <button data-speed="1" class="on">1×</button>
+        <button data-speed="60">60×</button>
+        <button data-speed="600">600×</button>
+        <button id="btnNow" title="Jump back to the current time">Now</button>
+        <button id="btnSnap" title="Jump to the time the snapshot was fetched">Snapshot time</button>
+      </div>
+      <div id="tooltip" class="tooltip" hidden></div>
+      <aside id="card" class="panel card" hidden></aside>
+    </div>
+  </section>
+
+  <section id="tab-stations" class="tab page" hidden></section>
+  <section id="tab-economy" class="tab page" hidden></section>
+  <section id="tab-sources" class="tab page" hidden></section>
+</main>
+
+<div id="chartTip" class="tooltip" hidden></div>
+
+<script src="vendor/three.min.js"></script>
+<script src="vendor/OrbitControls.js"></script>
+<script src="vendor/satellite.min.js"></script>
+<script src="data/land.js"></script>
+<script src="data/snapshot.js"></script>
+<script src="js/finance.js"></script>
+<script src="js/segments.js"></script>
+<script src="js/sources.js"></script>
+<script src="js/operators.js"></script>
+<script src="js/stations.js"></script>
+<script src="js/models.js"></script>
+<script src="js/validate.js"></script>
+<script src="js/globe.js"></script>
+<script src="js/live.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
