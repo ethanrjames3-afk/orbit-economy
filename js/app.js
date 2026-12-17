@@ -50,6 +50,43 @@
   }
 
   /* ---------- globe side ---------- */
+  let picked = null, tracked = null;
+  // "Following" bar: shown while the camera tracks an object, or offering "Fly to" for a clicked one.
+  function renderTrackBar() {
+    const bar = $('#trackBar');
+    let html = '';
+    if (tracked) {
+      html += '<div class="row"><span>Following <b>' + esc(tracked.name) + '</b></span>' +
+        (tracked.n > 1 ? '<button data-tb="prev" aria-label="Previous">◀</button><span class="small muted">' + tracked.k + ' of ' + tracked.n + '</span><button data-tb="next" aria-label="Next">▶</button>' : '') +
+        '<button data-tb="stop">Back to Earth view</button></div>' +
+        '<div class="note">' + (tracked.src ? badge({ src: tracked.src }) + ' ' : '') + esc(tracked.note) + '</div>';
+    }
+    if (picked && (!tracked || picked.index !== tracked.index)) {
+      html += '<div class="row"><span>Selected <b>' + esc(picked.name) + '</b></span><button data-tb="fly">Fly to it</button></div>';
+    }
+    bar.hidden = !html;
+    bar.innerHTML = html;
+    bar.querySelectorAll('[data-tb]').forEach(b => b.addEventListener('click', () => {
+      const a = b.dataset.tb;
+      if (a === 'prev') Globe.trackStep(-1);
+      else if (a === 'next') Globe.trackStep(1);
+      else if (a === 'stop') Globe.stopTracking();
+      else if (a === 'fly' && picked) { const i = picked.index; picked = null; Globe.trackObject(i); renderTrackBar(); }
+    }));
+  }
+  // Keep the followed object, and the "Following" bar, in the part of the globe no panel covers.
+  function layoutGlobe() {
+    const wrap = $('#globeWrap'); if (!wrap || !wrap.clientWidth) return;
+    const W = wrap.clientWidth, lp = $('#leftPanel'), card = $('#card');
+    const L = lp.offsetLeft + lp.offsetWidth;
+    const cardSide = !card.hidden && card.offsetTop < wrap.clientHeight / 3;   // side card (wide) vs bottom sheet (narrow)
+    const R = cardSide ? W - card.offsetLeft : 0;
+    Globe.setInsets(L, R);
+    const bar = $('#trackBar');
+    bar.style.left = (L + 12) + 'px';
+    bar.style.maxWidth = Math.max(240, W - L - R - 24) + 'px';
+  }
+  window.addEventListener('resize', () => requestAnimationFrame(layoutGlobe));
   let counts = null, focusKey = null, dataMeta = null, liveStatus = { text: '', kind: 'info' }, openOp = null;
   function initGlobe() {
     const tip = $('#tooltip');
@@ -62,11 +99,15 @@
           'NORAD ' + info.norad + ' · ' + info.intlId + '<br>' + info.regime + ', ' + fmtN(info.altKm) + ' km';
       },
       onPick(info) {
+        picked = info; renderTrackBar();
         if (info && info.operator && OPERATORS.find(o => o.id === info.operator)) { location.hash = '#globe/' + info.operator; openCard(info.operator, info); }
       },
+      onTrack(t) { tracked = t; renderTrackBar(); },
       onTick(ms) { $('#simClock').textContent = new Date(ms).toISOString().replace('T', ' ').slice(0, 19) + ' UTC'; },
     });
     counts = Globe.counts();
+    new MutationObserver(layoutGlobe).observe($('#card'), { attributes: true, attributeFilter: ['hidden'] });
+    requestAnimationFrame(layoutGlobe);
     dataMeta = Object.assign({ origin: 'bundled' }, SNAPSHOT_META);
     console.info('Globe: %d objects, initial SGP4 pass %d ms, failed %d', r.count, Math.round(r.initMs), counts.failed);
     renderSnapInfo();
@@ -124,7 +165,7 @@
     ul.querySelectorAll('li').forEach(li => {
       const id = li.dataset.seg, cb = li.querySelector('input');
       cb.addEventListener('click', e => { e.stopPropagation(); Globe.setHidden(id, !cb.checked); li.classList.toggle('off', !cb.checked); });
-      li.addEventListener('click', () => setFocus(focusKey === 'seg:' + id ? null : { type: 'segment', id }));
+      li.addEventListener('click', () => { setFocus(focusKey === 'seg:' + id ? null : { type: 'segment', id }); Globe.flyToFocus(); });
     });
   }
 
@@ -138,7 +179,7 @@
   function renderOpButtons() {
     const el = $('#opButtons');
     el.innerHTML = OPERATORS.map(o => '<button data-op="' + o.id + '"><span>' + esc(o.short || o.name) + '</span><span class="n">' + (counts.byOp[o.id] || 0).toLocaleString('en-US') + '</span></button>').join('');
-    el.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { location.hash = '#globe/' + b.dataset.op; openCard(b.dataset.op); }));
+    el.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { location.hash = '#globe/' + b.dataset.op; openCard(b.dataset.op); Globe.flyToFocus(); }));
   }
 
   /* ---------- operator card ---------- */
@@ -183,7 +224,7 @@
       '<details><summary>Annual cash-flow table</summary><div id="cfTable"></div></details>' +
       (op.caveats && op.caveats.length ? '<h3>Caveats</h3><ul class="small">' + op.caveats.map(c => '<li>' + esc(c) + '</li>').join('') + '</ul>' : '');
 
-    $('#cardClose').onclick = () => { openOp = null; card.hidden = true; setFocus(null); Globe.showTrail(null); history.replaceState(null, '', '#globe'); };
+    $('#cardClose').onclick = () => { openOp = null; card.hidden = true; setFocus(null); Globe.showTrail(null); Globe.stopTracking(); history.replaceState(null, '', '#globe'); };
     $('#capToggle').onchange = e => { st.capOn = e.target.checked; recompute(op); };
     $('#resetInputs').onclick = () => { delete state[op.id]; openCard(op.id); };
     card.querySelectorAll('input[type=range]').forEach(r => r.addEventListener('input', () => {

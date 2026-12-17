@@ -18,6 +18,10 @@
       note: 'Catalogue count from tracking data, on the same footing as other trackers. Counts catalogued objects by name, not operational status.' },
 
     /* ---------- SpaceX / Starlink ---------- */
+    nasa_iss_facts: { title: 'International Space Station Facts and Figures', publisher: 'NASA', url: 'https://www.nasa.gov/international-space-station/space-station-facts-and-figures/', date: 'accessed 2026-12-16', conf: 'company stated',
+      note: 'Used only for the shape of the 3D ISS model: 109 m end to end, 94 m truss, 73 m array length, eight main arrays.' },
+    wiki_tiangong: { title: 'Tiangong space station (module table and infobox)', publisher: 'Wikipedia, citing CMSA', url: 'https://en.wikipedia.org/wiki/Tiangong_space_station', date: 'accessed 2026-12-16', conf: 'press estimate',
+      note: 'Used only for the shape of the 3D Tiangong model: module lengths and diameters, overall about 55.6 x 39 m.' },
     spacex_s1: { title: 'SpaceX Form S-1/A (Amendment No. 2)', publisher: 'SEC EDGAR', url: 'https://www.sec.gov/Archives/edgar/data/1181412/000162828026040364/spaceexplorationtechnologib.htm', date: '2026-06-03', conf: 'filing' },
     starlink_q3: { title: 'Starlink reaches 13.6 million subscribers as SpaceX revenue jumps (Q3 2026 results, as reported)', publisher: 'Broadband Breakfast', url: 'https://broadbandbreakfast.com/starlink-reaches-13-6-million-subscribers-globally-as-spacex-revenue-jumps-161/', date: '2026-10', conf: 'company stated',
       note: 'Company-reported quarterly figure relayed by the press; the 10-Q itself was not checked.' },

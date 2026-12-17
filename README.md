@@ -18,6 +18,13 @@ python -m http.server 8765 --bind 127.0.0.1 --directory space-economy
 
 Then open http://127.0.0.1:8765/. The page makes no fetch calls (the snapshot is a `.js` file, not fetched JSON), so opening `index.html` straight from disk should also work, but it was tested only through the local server.
 
+## Using the globe
+
+- **Zoom:** scroll or pinch, the `+` and `−` buttons in the bottom bar (hold to keep zooming), or the `+`/`-` keys. **Reset view** returns to the whole Earth.
+- **Fly to a small group:** selecting an operator or segment with at most 12 objects (for example *Crewed stations* or *Astranis*) flies the camera to the first one and follows it along its orbit. Use ◀ ▶ in the "Following" bar to step through the group, and **Back to Earth view** to leave.
+- **Fly to any object:** click a satellite, then **Fly to it**.
+- **3D models are true scale and approximate.** The ISS and Tiangong follow published overall dimensions (NASA; Wikipedia citing CMSA), with simplified modules and arrays that turn to the Sun. Every other object gets a generic shape labelled as such; only its position is real.
+
 The badge at the top right shows the self-checks: about 1,070 checks run in the browser on every load (see `js/validate.js`).
 
 ## Host it on GitHub Pages
@@ -142,7 +149,8 @@ js/operators.js       six operator cards: facts + inputs
 js/stations.js        stations page and space-economy totals
 js/sources.js         source registry and confidence logic
 js/segments.js        globe classification rules and colours
-js/globe.js           Three.js globe, SGP4 time-slicing, picking, data swap
+js/globe.js           Three.js globe, SGP4 time-slicing, picking, data swap, fly-to and tracking
+js/craft.js           procedural true-scale 3D models (ISS, Tiangong, generic shapes)
 js/live.js            optional live CelesTrak refresh with cache and backoff
 js/validate.js        structural checks run on load
 js/app.js             UI
@@ -157,6 +165,7 @@ tools/refresh_snapshot.py
 
 - Classification uses name prefixes (`js/segments.js`). About 2,000 objects, many with placeholder names like "2026-…", are honestly left as "Other / unclassified".
 - Astranis satellites are matched by international designator, because they fly under customer names.
+- The 3D models are simplified: docked vehicles are not drawn, attitude is the usual along-track orientation rather than measured, and the Earth's shadow does not darken them.
 - Varda capsules are short-lived, so none appear in a snapshot of active objects.
 - Several satellites per operator are spares, retired or drifting, so catalogue counts are higher than company fleet counts. The cards show both.
 

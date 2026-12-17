@@ -5,15 +5,21 @@
  *   object is advanced linearly with its SGP4 velocity, so the frame cost stays flat.
  * Frames: SGP4 returns TEME (treated as ECI here). Three.js is y-up, so ECI (x,y,z) -> (x, z, -y).
  * The Earth group is rotated by GMST so coastlines sit under the right satellites.
+ * Tracking: selecting a small group (or "Fly to" on a picked object) flies the camera to it and follows it.
+ * The followed object is drawn as a true-scale model (craft.js); a logarithmic depth buffer and a
+ * near plane tied to the camera distance let the view go from the whole Earth down to a few metres.
  */
 (function (root) {
   'use strict';
   const RE = 6371;               // km per scene unit
   const CHUNK = 1800;            // SGP4 calls per frame
   const DOT = 0.0075;            // instance scale (scene units)
+  const K_DOT = DOT / 4;         // dots nearer than 4 units shrink, keeping a constant on-screen size
+  const FLY_MAX = 12;            // selections with at most this many objects fly the camera to them
+  const PREFERRED = { iss: '25544', tiangong: '48274' };  // anchor entries (ISS Zarya, CSS Tianhe)
 
   let renderer, scene, camera, controls, earthGroup, sunLight, mesh, trail;
-  let N = 0, recs = [], meta = [], pos, vel, tk, ok;
+  let N = 0, recs = [], meta = [], pos, vel, tk, ok, byNorad = new Map();
   let simMs = Date.now(), speed = 1, lastReal = performance.now(), cursor = 0;
   const hidden = new Set();
   let focus = null;               // {type:'operator'|'segment', id}
@@ -25,7 +31,7 @@
 
   // fields: column names; rows: arrays in that order (bundled snapshot or parsed live CSV).
   function parseSnapshot(F, rows) {
-    recs = []; meta = [];
+    recs = []; meta = []; byNorad = new Map();
     const ix = k => F.indexOf(k);
     const iName = ix('OBJECT_NAME'), iId = ix('OBJECT_ID'), iCat = ix('NORAD_CAT_ID');
     for (const r of rows) {
@@ -38,7 +44,8 @@
       const mm = omm.MEAN_MOTION;
       const regime = mm > 11.25 ? 'LEO' : (mm > 0.9 && mm < 1.1 && omm.ECCENTRICITY < 0.05 ? 'GEO' : (mm >= 1.8 ? 'MEO' : 'HEO/other'));
       recs.push(rec);
-      meta.push({ name: r[iName], intlId: r[iId], norad: r[iCat], epoch: omm.EPOCH, seg: c.seg, operator: c.operator, regime });
+      byNorad.set(String(r[iCat]), meta.length);
+      meta.push({ name: r[iName], intlId: r[iId], norad: String(r[iCat]), epoch: omm.EPOCH, seg: c.seg, operator: c.operator, regime });
     }
     N = recs.length;
     pos = new Float32Array(N * 3); vel = new Float32Array(N * 3);
@@ -126,17 +133,23 @@
 
   function writeMatrices() {
     const m = mesh.instanceMatrix.array;
+    const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
+    const hideNear = track ? track.sizeU / K_DOT : 0;   // inside this range the model outsizes the dot
     for (let i = 0; i < N; i++) {
       const o = i * 16, j = i * 3;
       const show = ok[i] && !hidden.has(meta[i].seg.id);
       let s = show ? DOT : 0;
       if (show && meta[i].seg.station) s = DOT * 2.4;
       else if (show && focus && inFocus(i)) s = DOT * 1.6;
-      m[o] = s; m[o + 5] = s; m[o + 10] = s;
       const dt = (simMs - tk[i]) / 1000;
-      m[o + 12] = pos[j] + vel[j] * dt;
-      m[o + 13] = pos[j + 1] + vel[j + 1] * dt;
-      m[o + 14] = pos[j + 2] + vel[j + 2] * dt;
+      const x = pos[j] + vel[j] * dt, y = pos[j + 1] + vel[j + 1] * dt, z = pos[j + 2] + vel[j + 2] * dt;
+      if (s) {
+        const d = Math.sqrt((x - cx) ** 2 + (y - cy) ** 2 + (z - cz) ** 2);
+        if (d * K_DOT < s) s = d * K_DOT;
+        if (track && d < hideNear && track.idxSet.has(i)) s = 0;
+      }
+      m[o] = s; m[o + 5] = s; m[o + 10] = s;
+      m[o + 12] = x; m[o + 13] = y; m[o + 14] = z;
     }
     mesh.instanceMatrix.needsUpdate = true;
   }
@@ -191,12 +204,19 @@
     return Object.assign({ index: i, altKm: p.length() * RE - RE }, m);
   }
 
+  // Panels cover the left (and, with a card open, the right) of the canvas: shift the projection so the
+  // camera's look-at point appears in the middle of the uncovered area.
+  let insetL = 0, insetR = 0;
   function resize() {
     const el = renderer.domElement.parentElement;
     const w = el.clientWidth, h = el.clientHeight;
     renderer.setSize(w, h, false);
-    camera.aspect = w / h; camera.updateProjectionMatrix();
+    camera.aspect = w / h;
+    const shift = Math.round((insetR - insetL) / 2);
+    if (shift && w - insetL - insetR > 200) camera.setViewOffset(w, h, shift, 0, w, h); else camera.clearViewOffset();
+    camera.updateProjectionMatrix();
   }
+  function setInsets(l, r) { insetL = l || 0; insetR = r || 0; if (renderer) resize(); }
 
   function frame(now) {
     const dtReal = Math.min(250, now - lastReal); lastReal = now;
@@ -206,12 +226,16 @@
     const end = Math.min(N, cursor + CHUNK);
     for (let i = cursor; i < end; i++) propagateOne(i, date);
     cursor = end >= N ? 0 : end;
-    writeMatrices();
     earthGroup.rotation.y = satellite.gstime(date);
     sunLight.position.copy(sunDirScene(date)).multiplyScalar(20);
-    frameMs = frameMs * 0.95 + (performance.now() - t0) * 0.05;
+    updateTrack(date);
+    stepFly(now);
     stepZoom();
     controls.update();
+    const nearWant = Math.min(0.01, Math.max(1e-10, distance() * 0.01));
+    if (Math.abs(camera.near - nearWant) > nearWant * 0.1) { camera.near = nearWant; camera.updateProjectionMatrix(); }
+    writeMatrices();
+    frameMs = frameMs * 0.95 + (performance.now() - t0) * 0.05;
     renderer.render(scene, camera);
     if (opts.onTick) opts.onTick(simMs);
     requestAnimationFrame(frame);
@@ -222,11 +246,12 @@
   let zoomGoal = null;
   function distance() { return camera.position.distanceTo(controls.target); }
   function zoomBy(factor) {
+    if (fly) return;
     const from = zoomGoal != null ? zoomGoal : distance();
     zoomGoal = Math.min(controls.maxDistance, Math.max(controls.minDistance, from * factor));
   }
   function stepZoom() {
-    if (zoomGoal == null) return;
+    if (zoomGoal == null || fly) return;
     const off = camera.position.clone().sub(controls.target);
     const d = off.length();
     let nd = d + (zoomGoal - d) * 0.25;
@@ -236,15 +261,157 @@
   }
   function resetView() {
     zoomGoal = null;
-    controls.target.set(0, 0, 0);
-    camera.position.set(HOME[0], HOME[1], HOME[2]);
-    controls.update();
+    if (track) { stopTrack(); return; }
+    const C = new THREE.Vector3(HOME[0], HOME[1], HOME[2]), T = new THREE.Vector3();
+    startFly(() => ({ T, C }), 1200);
+  }
+
+  /* ---------- fly-to and tracking ---------- */
+  let track = null;      // {key, kind, name, anchor, idx, idxSet, model, sizeU, P, offDir, goalDist}
+  let groups = [], groupPos = 0;
+  let fly = null;        // {t0, dur, c0, T0, goal()}
+
+  function familyKey(m) { const k = Craft.kindFor(m); return (k === 'iss' || k === 'tiangong') ? k : 'n' + m.norad; }
+  function displayName(kind, m) {
+    return kind === 'iss' ? 'International Space Station (ISS)' : kind === 'tiangong' ? 'Tiangong (China Space Station)' : m.name;
+  }
+  // Group indices into one entry per physical object (the ISS and Tiangong have several catalogue entries).
+  function groupIndices(list) {
+    const out = [], at = new Map();
+    for (const i of list) {
+      const key = familyKey(meta[i]);
+      if (!at.has(key)) { at.set(key, out.length); out.push({ key, norads: [] }); }
+      out[at.get(key)].norads.push(meta[i].norad);
+    }
+    return out;
+  }
+  function exactState(i, date) {
+    let pv;
+    try { pv = satellite.propagate(recs[i], date); } catch (e) { return null; }
+    if (!pv || !pv.position || !isFinite(pv.position.x)) return null;
+    const p = pv.position, v = pv.velocity;
+    return { p: new THREE.Vector3(p.x / RE, p.z / RE, -p.y / RE), v: new THREE.Vector3(v.x / RE, v.z / RE, -v.y / RE) };
+  }
+  function lvlh(st) {
+    const y = st.p.clone().normalize();
+    const x = st.v.clone().sub(y.clone().multiplyScalar(st.v.dot(y))).normalize();
+    const z = new THREE.Vector3().crossVectors(x, y);
+    return { x, y, z };
+  }
+  function notifyTrack() {
+    if (!opts.onTrack) return;
+    if (!track) { opts.onTrack(null); return; }
+    const n = Craft.NOTES[track.kind];
+    opts.onTrack({ name: track.name, kind: track.kind, label: n.label, note: n.note, src: n.src || null,
+      k: groupPos + 1, n: groups.length, index: track.anchor });
+  }
+  function removeModel() {
+    if (!track || !track.model) return;
+    scene.remove(track.model);
+    track.model.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+  }
+  function startTrack(group) {
+    const idx = group.norads.map(n => byNorad.get(n)).filter(i => i != null && ok[i]);
+    if (!idx.length) return false;
+    const kind = Craft.kindFor(meta[idx[0]]);
+    const pref = PREFERRED[kind] && byNorad.get(PREFERRED[kind]);
+    const anchor = pref != null && ok[pref] ? pref : idx[0];
+    const st = exactState(anchor, new Date(simMs));
+    if (!st) return false;
+    removeModel();
+    const model = Craft.build(kind);
+    model.scale.setScalar(1 / (RE * 1000));
+    scene.add(model);
+    const sizeU = Craft.NOTES[kind].sizeM / 1000 / RE;
+    track = { key: group.key, kind, name: displayName(kind, meta[anchor]), anchor, idx, idxSet: new Set(idx), model, sizeU, P: st.p.clone() };
+    // Start above, behind and to one side of the object, so the Earth's limb is in view.
+    const B = lvlh(st);
+    track.offDir = B.x.clone().multiplyScalar(-0.62).add(B.y.clone().multiplyScalar(0.42)).add(B.z.clone().multiplyScalar(0.66)).normalize();
+    track.goalDist = sizeU * 2.3;
+    controls.minDistance = sizeU * 0.35;
+    controls.enablePan = false;
+    zoomGoal = null;
+    placeModel(new Date(simMs));
+    startFly(() => ({ T: track.P.clone(), C: track.P.clone().add(track.offDir.clone().multiplyScalar(track.goalDist)) }), 2400);
+    notifyTrack();
+    return true;
+  }
+  function stopTrack() {
+    removeModel();
+    track = null; groups = []; groupPos = 0;
+    controls.minDistance = 1.3; controls.enablePan = true;
+    const C = camera.position.clone().normalize().multiplyScalar(new THREE.Vector3(HOME[0], HOME[1], HOME[2]).length());
+    const T = new THREE.Vector3();
+    startFly(() => ({ T, C }), 1800);
+    notifyTrack();
+  }
+  function placeModel(date) {
+    const st = exactState(track.anchor, date);
+    if (!st) return false;
+    track.P.copy(st.p);
+    const B = lvlh(st), m = track.model;
+    m.position.copy(st.p);
+    m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(B.x, B.y, B.z));
+    const sun = sunDirScene(date);
+    Craft.trackSun(m, { x: sun.dot(B.x), y: sun.dot(B.y), z: sun.dot(B.z) });
+    m.visible = !hidden.has(meta[track.anchor].seg.id);
+    return true;
+  }
+  // Called every frame: exact SGP4 for the tracked object, then carry the camera along with it.
+  function updateTrack(date) {
+    if (!track) return;
+    for (const i of track.idx) propagateOne(i, date);
+    const prev = track.P.clone();
+    if (!placeModel(date)) { stopTrack(); return; }
+    if (!fly) {
+      const d = track.P.clone().sub(prev);
+      camera.position.add(d);
+      controls.target.copy(track.P);
+    }
+  }
+  function startFly(goal, dur) {
+    fly = { t0: performance.now(), dur, c0: camera.position.clone(), T0: controls.target.clone(), goal };
+    controls.enabled = false;
+  }
+  const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  function stepFly(now) {
+    if (!fly) return;
+    const e = Math.min(1, (now - fly.t0) / fly.dur), s = ease(e), sT = 1 - Math.pow(1 - s, 3);
+    const g = fly.goal();
+    // Swing around the Earth's centre (so the path never cuts through the planet) while the radius
+    // shrinks or grows geometrically, and slide the look-at point to the goal.
+    const c0n = fly.c0.clone().normalize(), gn = g.C.clone().normalize();
+    const q = new THREE.Quaternion().slerp(new THREE.Quaternion().setFromUnitVectors(c0n, gn), s);
+    const r = Math.exp(Math.log(fly.c0.length()) * (1 - s) + Math.log(g.C.length()) * s);
+    camera.position.copy(c0n.applyQuaternion(q).multiplyScalar(r));
+    controls.target.copy(fly.T0).lerp(g.T, sT);
+    if (e >= 1) { camera.position.copy(g.C); controls.target.copy(g.T); fly = null; controls.enabled = true; }
+  }
+  function flyToFocus() {
+    if (!focus) { if (track) stopTrack(); return 0; }
+    const list = [];
+    for (let i = 0; i < N; i++) if (ok[i] && inFocus(i) && !hidden.has(meta[i].seg.id)) list.push(i);
+    const gs = groupIndices(list);
+    if (!gs.length || gs.length > FLY_MAX) { if (track) stopTrack(); return 0; }
+    groups = gs; groupPos = 0;
+    return startTrack(groups[0]) ? gs.length : 0;
+  }
+  function trackObject(i) {
+    const key = familyKey(meta[i]), list = [];
+    for (let k = 0; k < N; k++) if (familyKey(meta[k]) === key) list.push(k);
+    groups = groupIndices(list); groupPos = 0;
+    return startTrack(groups[0]);
+  }
+  function trackStep(dir) {
+    if (groups.length < 2) return;
+    groupPos = (groupPos + dir + groups.length) % groups.length;
+    startTrack(groups[groupPos]);
   }
 
   function init(container, options) {
     opts = options || {};
     parseSnapshot(window.SNAPSHOT_META.fields, window.SNAPSHOT_ROWS);
-    renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     container.appendChild(renderer.domElement);
     scene = new THREE.Scene();
@@ -261,8 +428,8 @@
     const t0 = performance.now();
     for (let i = 0; i < N; i++) propagateOne(i, d0);
     const initMs = performance.now() - t0;
-    writeMatrices();
     resize();
+    writeMatrices();
     window.addEventListener('resize', resize);
     renderer.domElement.addEventListener('wheel', () => { zoomGoal = null; }, { passive: true });
     let downAt = null;
@@ -308,6 +475,17 @@
     cursor = 0;
     if (focus) recolor();
     showTrail(null);
+    if (track) {
+      // Rebind the followed object by NORAD id: indices change with a new element set.
+      const g = groups[groupPos];
+      const idx = g ? g.norads.map(n => byNorad.get(n)).filter(i => i != null && ok[i]) : [];
+      if (!idx.length) { stopTrack(); }
+      else {
+        const pref = PREFERRED[track.kind] && byNorad.get(PREFERRED[track.kind]);
+        track.idx = idx; track.idxSet = new Set(idx);
+        track.anchor = pref != null && ok[pref] ? pref : idx[0];
+      }
+    }
     writeMatrices();
     return N;
   }
@@ -323,7 +501,9 @@
     stats: () => ({ frameMs, n: N }),
     find(pred) { const out = []; for (let i = 0; i < N; i++) if (pred(meta[i])) out.push(i); return out; },
     info, showTrail,
-    zoomBy, resetView,
+    zoomBy, resetView, setInsets,
+    flyToFocus, trackObject, trackStep, stopTracking: () => { if (track) stopTrack(); },
+    tracking: () => (track ? { name: track.name, kind: track.kind, anchor: track.anchor, flying: !!fly } : null),
     distance: () => distance(),
   };
 })(window);
